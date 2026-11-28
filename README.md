@@ -188,8 +188,10 @@ would not know their positions (12! or 24! arrangements) without having seen the
 **The random numbers** come from the kernel generator (`getrandom`), which the kernel seeds
 from the CPU (`RDRAND`/`RDSEED` where available) and from timing jitter. They are turned into
 cell numbers by rejection sampling, without modulo bias. `getrandom` does not return before
-the generator is seeded; the first screen reports it as ready, and if reading from it fails
-the tool warns and powers off by default.
+the generator is seeded, and the first screen reports it as ready. A read error is not
+expected on this kernel; if one ever happened, the Go runtime would abort the tool on the spot
+rather than let it go on with bad random numbers: the machine stops with a kernel panic and
+has to be switched off with the power button.
 
 **What a key logger still learns:** how many words the phrase has, whether there is a
 passphrase and how long it is, and that a correction was made. Not which letters.

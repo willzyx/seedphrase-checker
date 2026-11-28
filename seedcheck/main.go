@@ -219,6 +219,9 @@ func (a *app) run() {
 	}
 	// The on-screen keyboard is only as good as its randomness. getrandom()
 	// blocks until the kernel generator is seeded, so getting here means it is.
+	// crypto/rand itself never returns an error: if getrandom() failed, the Go
+	// runtime would abort the program right here, before any secret is asked
+	// for. The error branch is for the readers injected by the tests.
 	if _, err := io.ReadFull(a.rnd, make([]byte, 32)); err != nil {
 		problems = append(problems, "the kernel random number generator failed: "+err.Error())
 	} else {

@@ -53,11 +53,19 @@ func (p *keyParser) feed(b byte) key {
 			p.state = psText
 			return arrowKey(b)
 		}
-		if b < 0x20 {
+		if b == 0x1b {
+			// An unfinished sequence (Alt+[ sends just ESC [) must not
+			// swallow the key that follows: this ESC starts a new one.
+			p.state = psEsc
+		} else if b < 0x20 {
 			p.state = psText
 		}
 		return keyNone
 	case psSS3:
+		if b == 0x1b { // same for an unfinished ESC O (Alt+Shift+o)
+			p.state = psEsc
+			return keyNone
+		}
 		p.state = psText
 		return arrowKey(b)
 	}

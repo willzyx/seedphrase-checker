@@ -35,13 +35,18 @@ file_static=$(od -An -tx1 -j16 -N2 build/init | tr -d ' ')
 
 echo "== kernel $KERNEL_VERSION: sources =="
 echo "$KERNEL_SHA256  $TARBALL" | sha256sum -c -
-if [ ! -f "$SRC/.seedcheck-patched" ]; then
-    rm -rf "$SRC"
+# The extracted tree is reused only if it was patched with exactly the current
+# kernel/patches. Otherwise start over, object files included: a file that a
+# dropped patch no longer touches gets its old timestamp back from the tarball,
+# and make would keep the object compiled from the patched version.
+patches_id=$(cat kernel/patches/*.patch | sha256sum | cut -d' ' -f1)
+if [ "$(cat "$SRC/.seedcheck-patched" 2>/dev/null)" != "$patches_id" ]; then
+    rm -rf "$SRC" "$OBJ"
     tar -C build -xf "$TARBALL"
     for p in kernel/patches/*.patch; do
         patch -d "$SRC" -p1 < "$p"
     done
-    touch "$SRC/.seedcheck-patched"
+    echo "$patches_id" > "$SRC/.seedcheck-patched"
 fi
 
 echo "== kernel: configure =="

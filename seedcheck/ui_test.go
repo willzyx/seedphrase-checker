@@ -542,6 +542,9 @@ func TestKeyParser(t *testing.T) {
 		"\x1bOP\x1bOQ":             nil,                 // F1, F2 on other terminals
 		"\x1b[H\x1b[F":             nil,                 // Home, End
 		"\x1b[A\x1b[A\x1b[A":       {keyUp, keyUp, keyUp},
+		"\x1b[\x1b[A\x1b[B":        {keyUp, keyDown},    // Alt+[ leaves ESC [ unfinished: the next arrow still counts
+		"\x1bO\x1b[C\x1bO\x1bOD":   {keyRight, keyLeft}, // the same for an unfinished ESC O
+		"\x1b[1;\x1b\r":            {keyEnter},          // ESC inside a sequence, then Enter
 	} {
 		if got := parse(in); fmt.Sprint(got) != fmt.Sprint(want) {
 			t.Errorf("parse(%q) = %v, want %v", in, got, want)
