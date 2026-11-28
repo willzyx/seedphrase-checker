@@ -1,34 +1,26 @@
-# If you prefer the allow list template instead of the deny list, see community template:
-# https://github.com/github/gitignore/blob/main/community/Golang/Go.AllowList.gitignore
-#
-# Binaries for programs and plugins
-*.exe
-*.exe~
-*.dll
-*.so
-*.dylib
+# Build inputs and outputs (see Makefile)
+#   dl/     downloaded, verified inputs: kernel tarball, optional Ventoy boot files
+#   build/  extracted kernel tree, object files, ISO staging
+#   out/    seedcheck.iso, seedcheck.efi, SHA256SUMS, QEMU test screenshots
+/dl/
+/build/
+/out/
 
-# Test binary, built with `go test -c`
+# Go: binary from a plain `go build` in seedcheck/, test and coverage artifacts
+/seedcheck/seedcheck
 *.test
-
-# Code coverage profiles and other test artifacts
-*.out
-coverage.html
-coverage.txt
-coverage.xml
 *.coverprofile
+coverage.*
 profile.cov
-
-# Dependency directories (remove the comment below to include it)
-# vendor/
-
-# Go workspace file
 go.work
 go.work.sum
 
-# env file
-.env
+# Python cache from scripts/
+__pycache__/
 
 # Editor/IDE
-# .idea/
-# .vscode/
+.idea/
+.vscode/
+
+# Never commit anything that looks like a secret
+.env
