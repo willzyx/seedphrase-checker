@@ -169,14 +169,6 @@ func TestBIP39Rejects(t *testing.T) {
 	}
 }
 
-func TestSuggest(t *testing.T) {
-	for typo, want := range map[string]string{"abot": "about", "abaut": "about", "aboutt": "about", "baout": "about", "zo": "zoo"} {
-		if got := suggestWords(typo); !strings.Contains(" "+strings.Join(got, " ")+" ", " "+want+" ") {
-			t.Errorf("suggestWords(%q) = %v, want it to contain %q", typo, got, want)
-		}
-	}
-}
-
 func TestKeccak(t *testing.T) {
 	for in, want := range map[string]string{
 		"":    "c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
@@ -462,9 +454,6 @@ func TestHelpers(t *testing.T) {
 	}
 	if group4("") != "" || group4("abcd") != "abcd" || group4("abcde") != "abcd e" {
 		t.Error("group4 edge cases")
-	}
-	if printable("ok \x1b[D\xd0\xb6~") != "ok ?[D??~" {
-		t.Errorf("printable = %q", printable("ok \x1b[D\xd0\xb6~"))
 	}
 	for addr, want := range map[string]string{
 		"TAyDUYP5rcf56xFwrg8cU1qQwvnWpkeapM":           "TRON",

@@ -20,7 +20,21 @@ const wordlistSHA256 = "2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed
 var (
 	wordlist  []string
 	wordIndex map[string]int
+
+	// A word is entered as its entry key: the first four letters, or all
+	// three letters followed by endMark. Every word has a different key.
+	wordByKey  map[string]string
+	wordPrefix map[string]bool // every beginning (1 to 4 letters) of some word
 )
+
+const endMark = "."
+
+func entryKey(w string) string {
+	if len(w) < 4 {
+		return w + endMark
+	}
+	return w[:4]
+}
 
 func initWordlist() error {
 	sum := sha256.Sum256([]byte(wordlistRaw))
@@ -32,8 +46,17 @@ func initWordlist() error {
 		return fmt.Errorf("wordlist has %d words, want 2048", len(wordlist))
 	}
 	wordIndex = make(map[string]int, len(wordlist))
+	wordByKey = make(map[string]string, len(wordlist))
+	wordPrefix = make(map[string]bool)
 	for i, w := range wordlist {
 		wordIndex[w] = i
+		wordByKey[entryKey(w)] = w
+		for n := 1; n <= min(len(w), 4); n++ {
+			wordPrefix[w[:n]] = true
+		}
+	}
+	if len(wordByKey) != len(wordlist) {
+		return fmt.Errorf("wordlist: entry keys are not unique")
 	}
 	return nil
 }
@@ -89,46 +112,4 @@ func checkMnemonic(words []string) error {
 // bip39Seed derives the 64-byte seed. Inputs are ASCII, so NFKD is the identity.
 func bip39Seed(words []string, passphrase string) ([]byte, error) {
 	return pbkdf2.Key(sha512.New, strings.Join(words, " "), []byte("mnemonic"+passphrase), 2048, 64)
-}
-
-// suggestWords returns wordlist entries one typo away from w
-// (substitution, insertion, deletion or adjacent swap).
-func suggestWords(w string) []string {
-	var out []string
-	for _, c := range wordlist {
-		if within1(w, c) {
-			out = append(out, c)
-		}
-	}
-	if len(out) == 0 && len(w) >= 4 {
-		for _, c := range wordlist {
-			if strings.HasPrefix(c, w[:4]) {
-				out = append(out, c)
-			}
-		}
-	}
-	if len(out) > 6 {
-		out = out[:6]
-	}
-	return out
-}
-
-func within1(a, b string) bool {
-	if len(a) > len(b) {
-		a, b = b, a
-	}
-	if len(b)-len(a) > 1 {
-		return false
-	}
-	i := 0
-	for i < len(a) && a[i] == b[i] {
-		i++
-	}
-	if len(a) != len(b) {
-		return a[i:] == b[i+1:]
-	}
-	if i == len(a) || a[i+1:] == b[i+1:] {
-		return true
-	}
-	return i+1 < len(a) && a[i] == b[i+1] && a[i+1] == b[i] && a[i+2:] == b[i+2:]
 }

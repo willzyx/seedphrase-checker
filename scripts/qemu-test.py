@@ -1,13 +1,21 @@
 #!/usr/bin/env python3
 """End-to-end test of the shipped artifacts in QEMU.
 
-Boots out/seedcheck.iso exactly as built (no network device), types on the
-emulated keyboard through QMP, and asserts on the text that is actually on
-the screen: read from VGA text memory under BIOS, and recognised glyph by
+Boots out/seedcheck.iso exactly as built (no network device), presses keys on
+the emulated keyboard through QMP, and asserts on the text that is actually
+on the screen: read from VGA text memory under BIOS, and recognised glyph by
 glyph from the framebuffer (using the kernel's own 8x16 console font) under
 UEFI. A blank or garbled screen therefore fails the test.
 
-  bios         SeaBIOS, PS/2 keyboard, VGA text console; full session.
+seedcheck is driven with the arrow keys and Enter only, and its on-screen
+keyboard is rotated at random before every selection. The test therefore
+works like a person (or like someone recording the screen): it reads the
+keyboard off the screen, finds the cursor and the wanted symbol, and sends
+the arrows that lead there.
+
+  bios         SeaBIOS, PS/2 keyboard, VGA text console; full session plus
+               the error paths (rejected letters, wrong checksum, a second
+               phrase) and the checks that nothing secret stays on screen.
   uefi         OVMF, USB keyboard only (i8042 disabled), firmware
                framebuffer; full session.
   initrd       Kernel booted directly with a hostile external initrd and
@@ -70,6 +78,51 @@ def load_console_font():
 
 
 GLYPHS = None
+ONE_BIT = b"0" + b"1" * 255  # pixel channel value -> "is lit", as an ASCII binary digit
+
+CELL = 5  # width of one cell of the on-screen keyboard
+GRID_EDGE = re.compile(r"^ {4}\+-+\+$")
+WORD_NO = re.compile(r"^Word #(\d+)$", re.M)
+ROW_MENU = "Left/Right + Enter:"
+
+
+def read_grid(screen):
+    """The on-screen keyboard as (rows of labels, (cursor row, cursor column)),
+    or None if it is not on the screen in one consistent piece."""
+    lines = screen.split("\n")
+    edges = [i for i, l in enumerate(lines) if GRID_EDGE.match(l)]
+    if len(edges) != 2:
+        return None
+    rows, cur = [], None
+    for l in lines[edges[0] + 1:edges[1]]:
+        if not (l.startswith("    |") and l.endswith("|")) or (len(l) - 6) % CELL:
+            return None
+        row = []
+        for i in range(5, len(l) - 1, CELL):
+            c = l[i:i + CELL].strip()
+            if len(c) >= 3 and c[0] == "[" and c[-1] == "]":
+                if cur:
+                    return None
+                cur, c = (len(rows), len(row)), c[1:-1]
+            if not c:
+                return None
+            row.append(c)
+        rows.append(row)
+    if not rows or cur is None or len({len(r) for r in rows}) != 1:
+        return None
+    return rows, cur
+
+
+def moves(cur, target, n, fwd, back):
+    """Arrow presses from cur to target on a ring of n: the shorter way round,
+    across the edge of the grid when that is shorter."""
+    d = (target - cur) % n
+    return [fwd] * d if d <= n // 2 else [back] * (n - d)
+
+
+def word_labels(word):
+    """What is selected for a word: its first 4 letters, or 3 letters and END."""
+    return list(word[:4]) if len(word) >= 4 else list(word) + ["END"]
 
 
 class VM:
@@ -78,6 +131,7 @@ class VM:
         if fb and GLYPHS is None:
             GLYPHS = load_console_font()
         self.name, self.fb = name, fb
+        self.on_screen = None  # called with every settled screen (see settled)
         self.dir = tempfile.mkdtemp(prefix="qemu-" + name + "-")
         sock = os.path.join(self.dir, "qmp")
         cmd = ["qemu-system-x86_64", "-m", "512", "-smp", "2", "-nic", "none",
@@ -132,8 +186,102 @@ class VM:
                 raise ValueError("no key mapping for %r" % ch)
         time.sleep(0.3)
 
+    def press(self, *qcodes):
+        for q in qcodes:
+            self.key(q)
+        time.sleep(0.05)
+
     def text(self):
         return self.fb_text() if self.fb else self.vga_text()
+
+    def settled(self, timeout=15):
+        """The screen once it has stopped changing: two equal reads in a row,
+        so that a half-drawn screen is never acted upon."""
+        deadline = time.time() + timeout
+        prev = self.text()
+        while time.time() < deadline:
+            time.sleep(0.05)
+            cur = self.text()
+            if cur == prev:
+                if self.on_screen:
+                    self.on_screen(cur)
+                return cur
+            prev = cur
+        raise AssertionError("[%s] the screen keeps changing:\n%s" % (self.name, prev))
+
+    def wait_change(self, before, timeout=30):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if self.text() != before:
+                return
+            time.sleep(0.05)
+        raise AssertionError("[%s] the key had no effect; screen is still:\n%s" % (self.name, before))
+
+    def pick(self, label):
+        """Select a cell of the on-screen keyboard; returns the keyboard as it
+        was shown (rows of labels)."""
+        for _ in range(8):
+            screen = self.settled()
+            grid = read_grid(screen)
+            if grid is None:
+                raise AssertionError("[%s] no on-screen keyboard (wanted %r):\n%s" % (self.name, label, screen))
+            rows, (r, c) = grid
+            at = [(i, j) for i, row in enumerate(rows) for j, l in enumerate(row) if l == label]
+            if len(at) != 1:
+                raise AssertionError("[%s] %r is on the keyboard %d times:\n%s" % (self.name, label, len(at), screen))
+            tr, tc = at[0]
+            if (tr, tc) == (r, c):
+                self.press("ret")
+                self.wait_change(screen)
+                return rows
+            self.press(*moves(r, tr, len(rows), "down", "up"), *moves(c, tc, len(rows[0]), "right", "left"))
+        raise AssertionError("[%s] the cursor does not follow the arrows:\n%s" % (self.name, self.text()))
+
+    def choose(self, sub, wait=True):
+        """Select the option of a vertical list that contains sub."""
+        for _ in range(8):
+            screen = self.settled()
+            lines = screen.split("\n")
+            sel = [i for i, l in enumerate(lines) if l.startswith("  > ")]
+            if len(sel) != 1:
+                raise AssertionError("[%s] no list on screen (wanted %r):\n%s" % (self.name, sub, screen))
+            lo = hi = sel[0]
+            while lo > 0 and lines[lo - 1].strip():
+                lo -= 1
+            while hi + 1 < len(lines) and lines[hi + 1].strip():
+                hi += 1
+            target = [i for i in range(lo, hi + 1) if sub in lines[i]]
+            if len(target) != 1:
+                raise AssertionError("[%s] no single option %r:\n%s" % (self.name, sub, screen))
+            d = target[0] - sel[0]
+            if d == 0:
+                self.press("ret")
+                if wait:
+                    self.wait_change(screen)
+                return
+            self.press(*(["down"] * d if d > 0 else ["up"] * -d))
+        raise AssertionError("[%s] the list does not follow the arrows:\n%s" % (self.name, self.text()))
+
+    def choose_row(self, label, wait=True):
+        """Select an option of the one-line list under the addresses."""
+        for _ in range(8):
+            screen = self.settled()
+            line = [l for l in screen.split("\n") if l.startswith(ROW_MENU)]
+            if len(line) != 1:
+                raise AssertionError("[%s] no one-line list (wanted %r):\n%s" % (self.name, label, screen))
+            items = re.split(r" {2,}", line[0][len(ROW_MENU):].strip())
+            sel = [i for i, it in enumerate(items) if it.startswith("[")]
+            names = [it.strip("[]") for it in items]
+            if len(sel) != 1 or names.count(label) != 1:
+                raise AssertionError("[%s] cannot find %r in %r" % (self.name, label, items))
+            d = names.index(label) - sel[0]
+            if d == 0:
+                self.press("ret")
+                if wait:
+                    self.wait_change(screen)
+                return
+            self.press(*(["right"] * d if d > 0 else ["left"] * -d))
+        raise AssertionError("[%s] the list does not follow the arrows:\n%s" % (self.name, self.text()))
 
     def vga_text(self):
         """VGA text-mode screen contents (80x25), straight from video memory."""
@@ -153,21 +301,18 @@ class VM:
         w, h = map(int, size.split())
         if magic != b"P6" or w < 640 or h < 400:
             return "<display is %dx%d: no usable framebuffer>" % (w, h)
+        # One ASCII binary digit per pixel ("lit in any channel"), then per
+        # scan line one byte per character cell; all of it in C.
+        lit = (int.from_bytes(data[0:w * h * 3:3], "big") | int.from_bytes(data[1:w * h * 3:3], "big")
+               | int.from_bytes(data[2:w * h * 3:3], "big")).to_bytes(w * h, "big").translate(ONE_BIT)
+        cols = w // 8
         lines = []
         for r in range(h // 16):
-            rows = []
-            for y in range(16):
-                px = data[(r * 16 + y) * w * 3:(r * 16 + y + 1) * w * 3]
-                rows.append([1 if px[i] | px[i + 1] | px[i + 2] else 0 for i in range(0, w * 3, 3)]
-                            if any(px) else None)
-            if not any(rows):
+            scan = [int(lit[y * w:y * w + cols * 8], 2).to_bytes(cols, "big") for y in range(r * 16, r * 16 + 16)]
+            if not any(any(s) for s in scan):
                 lines.append("")
                 continue
-            line = ""
-            for c in range(w // 8):
-                glyph = bytes(sum(row[c * 8 + x] << (7 - x) for x in range(8)) if row else 0 for row in rows)
-                line += GLYPHS.get(glyph, "?")
-            lines.append(line.rstrip())
+            lines.append("".join(GLYPHS.get(bytes(cell), "?") for cell in zip(*scan)).rstrip())
         return "\n".join(lines).rstrip("\n")
 
     def screenshot(self, tag):
@@ -194,11 +339,11 @@ class VM:
             time.sleep(0.25)
         raise AssertionError("[%s] timed out waiting for %r; screen was:\n%s" % (self.name, needle, screen))
 
-    def press_until(self, keys, needle, tries=8):
-        """Type `keys` until `needle` shows up. A USB keyboard takes a second
+    def press_until(self, qcode, needle, tries=8):
+        """Press a key until `needle` shows up. A USB keyboard takes a second
         or two to enumerate after boot; keystrokes before that are lost."""
         for _ in range(tries):
-            self.type(keys)
+            self.press(qcode)
             try:
                 return self.wait_text(needle, 2.5)
             except AssertionError:
@@ -242,66 +387,165 @@ def expect(screen, *needles):
 
 
 def expect_clean_environment(screen):
-    expect(screen, "Self-test       OK", "Initramfs       clean", "Network         none", "Storage         none")
+    expect(screen, "Self-test       OK", "Initramfs       clean", "Network         none", "Storage         none",
+           "Randomness      kernel CSPRNG ready")
     for bad in ("WARNING", "FAILED", "DEV MODE", "panic"):
         if bad in screen:
             raise AssertionError("unexpected %r on screen:\n%s" % (bad, screen))
 
 
-def full_session(vm):
-    """Everything a user can do, starting at the first screen."""
-    a = REF["addresses"]
+def enter_phrase(vm, words, shot=None):
+    """From the "how many words" list to the end of the last word. Returns
+    the order in which the words were asked for and the set of keyboard
+    rotations seen (as the top row of the keyboard)."""
+    vm.choose("%d words" % len(words))
+    order, rotations = [], set()
+    for i in range(len(words)):
+        screen = vm.settled()
+        m = WORD_NO.search(screen)
+        if not m or "entered" in screen:
+            raise AssertionError("expected to be asked for a word, without a progress counter:\n" + screen)
+        n = int(m.group(1))
+        order.append(n)
+        for label in word_labels(words[n - 1]):
+            rotations.add("".join(vm.pick(label)[0]))
+            if shot:
+                vm.screenshot(shot)
+                shot = None
+        expect(vm.wait_text("Is this word #%d of your backup?" % n), "    " + words[n - 1])
+        vm.choose("Yes")
+    if sorted(order) != list(range(1, len(words) + 1)):
+        raise AssertionError("words asked for: %r" % order)
+    return order, rotations
+
+
+def enter_passphrase(vm, passphrase, shot=None):
+    vm.wait_text("Does this wallet use a BIP39 passphrase")
+    if not passphrase:
+        vm.choose("No passphrase")
+        return
+    vm.choose("Yes, enter it")
+    for i, ch in enumerate(passphrase):
+        vm.pick("SP" if ch == " " else ch)
+        screen = vm.settled()
+        expect(screen, "Last character selected:  " + ("SP" if ch == " " else ch))
+        if "characters" in screen:
+            raise AssertionError("the length of the passphrase is shown:\n" + screen)
+        if shot and i == 2:
+            vm.screenshot(shot)
+    vm.pick("OK")
+
+
+def start(vm):
+    """First screen -> the "how many words" list."""
     expect_clean_environment(vm.wait_text("Press Enter to start", BOOT_TIMEOUT))
     vm.screenshot("1-boot")
-    vm.press_until("\n", "Type the seed phrase")
+    vm.press_until("ret", "How many words")
 
-    # typo -> rejected with a suggestion
-    vm.type(REF["mnemonic"].replace("about", "abot") + "\n")
-    expect(vm.wait_text("did you mean"), 'word #12 "abot" is not in the BIP39 wordlist', "about")
-    vm.type("\n")
-    vm.wait_text("Type the seed phrase", absent="did you mean")
-    # wrong checksum -> rejected
-    vm.type("abandon " * 11 + "abandon\n")
-    vm.wait_text("checksum mismatch")
-    vm.type("\n")
-    vm.wait_text("Type the seed phrase", absent="checksum mismatch")
 
-    vm.type(REF["mnemonic"] + "\n")
-    vm.wait_text("12 words, checksum OK")
-    vm.type(REF["passphrase"] + "\n")
-    vm.wait_text("Passphrase: 6 characters")
-    vm.screenshot("2-entry")
-    vm.type("\n")
+def full_session(vm, thorough=False):
+    """Everything a user can do, starting at the first screen."""
+    a = REF["addresses"]
+    words = REF["mnemonic"].split()
+    start(vm)
 
-    screen = vm.wait_text("1=TRON", 30)
+    if thorough:
+        # Typing does nothing at all: no echo, no effect.
+        before = vm.settled()
+        vm.type("abandon about 12 q")
+        if vm.settled() != before:
+            raise AssertionError("typing changed the screen:\n" + vm.text())
+
+        # A letter no word continues with is refused; DEL removes a letter.
+        vm.choose("12 words")
+        n = int(WORD_NO.search(vm.settled()).group(1))
+        vm.pick("q")
+        vm.pick("x")
+        expect(vm.settled(), 'No BIP39 word starts with "qx"', "Letters:  q _ _ _")
+        vm.pick("END")
+        expect(vm.settled(), "END is only for a complete 3-letter word", "Letters:  q _ _ _")
+        vm.pick("DEL")
+        expect(vm.settled(), "Letters:  _ _ _ _")
+        for label in word_labels("act"):
+            vm.pick(label)
+        expect(vm.wait_text("Is this word #%d of your backup?" % n), "    act")
+        vm.choose("No, enter word")
+        expect(vm.settled(), "Letters:  _ _ _ _")
+        for label in word_labels("zoo"):
+            vm.pick(label)
+        vm.wait_text("Is this word #%d" % n)
+        vm.choose("Start over")
+        vm.wait_text("How many words")
+
+        # A phrase with a wrong checksum: nothing is shown, back to the start.
+        wrong_order, _ = enter_phrase(vm, ["abandon"] * 12)
+        screen = vm.wait_text("The checksum does not match")
+        if "abandon" in screen:
+            raise AssertionError("a word is shown after a checksum mismatch:\n" + screen)
+        vm.press("ret")
+        vm.wait_text("How many words")
+
+    order, rotations = enter_phrase(vm, words, shot="2-word")
+    if thorough:
+        if order == wrong_order or order == sorted(order):
+            raise AssertionError("word order is not random: %r, then %r" % (wrong_order, order))
+        if len(rotations) < 12:
+            raise AssertionError("only %d keyboard rotations in 48 selections" % len(rotations))
+
+    # Of the passphrase only the last character is ever on screen.
+    p = REF["passphrase"]
+
+    def no_passphrase(screen):
+        for i in range(len(p) - 1):
+            if p[i:i + 2] in screen:
+                raise AssertionError("two characters of the passphrase on one screen:\n" + screen)
+    vm.on_screen = no_passphrase
+    enter_passphrase(vm, p, shot="3-passphrase")
+    screen = vm.wait_text("Passphrase: yes.")
+    if "character" in screen:
+        raise AssertionError("the length of the passphrase is shown:\n" + screen)
+    vm.choose("Derive addresses")
+    vm.on_screen = None
+
+    screen = vm.wait_text(ROW_MENU, 60)
+    expect(screen, "TRON addresses", "[TRON]")
     expect(screen, *[group4(a["m/44'/195'/0'/0/%d" % i]) for i in range(3)])
     expect(screen, *[group4(a["m/44'/195'/%d'/0/0" % i]) for i in (1, 2)])
-    if REF["mnemonic"].split()[-1] in screen or REF["passphrase"] in screen:
+    if words[-1] in screen or p in screen:
         raise AssertionError("secret still visible after derivation:\n" + screen)
-    vm.screenshot("3-tron")
+    vm.screenshot("4-tron")
 
-    vm.type("2\n")
+    vm.choose_row("Solana")
     screen = vm.wait_text("seed[0:32]")
-    expect(screen, "1=TRON")
+    expect(screen, "Solana addresses", "[Solana]")
     expect(screen, *[group4(a["m/44'/501'/%d'/0'" % i]) for i in range(3)])
     expect(screen, *[group4(a["m/44'/501'/%d'" % i]) for i in range(3)])
     expect(screen, group4(a["m/44'/501'"]), group4(a["seed[0:32]"]))
-    vm.screenshot("4-solana")
+    vm.screenshot("5-solana")
 
-    # an unknown menu key just redraws the current page
-    vm.type("9\n")
-    expect(vm.wait_text("seed[0:32]"), "1=TRON")
+    if thorough:
+        # A second phrase in the same session. While it is entered, never more
+        # than one of its words is on the screen, and nothing of the first
+        # phrase remains afterwards.
+        second = "legal winner thank year wave sausage worth useful legal winner thank yellow".split()
 
-    # a second phrase in the same session: nothing of the first remains
-    vm.type("3\n")
-    vm.wait_text("Type the seed phrase", absent="1=TRON")
-    vm.type("legal winner thank year wave sausage worth useful legal winner thank yellow\n\n\n")
-    screen = vm.wait_text("1=TRON", 30)
-    expect(screen, "Passphrase: none")
-    if group4(a["m/44'/195'/0'/0/0"]) in screen:
-        raise AssertionError("addresses of the previous phrase still shown")
+        def one_word_at_most(screen):
+            seen = set(re.findall(r"[a-z]+", screen)) & set(second)
+            if len(seen) > 1:
+                raise AssertionError("%d words of the phrase on one screen:\n%s" % (len(seen), screen))
+        vm.choose_row("New phrase")
+        vm.wait_text("How many words")
+        vm.on_screen = one_word_at_most
+        enter_phrase(vm, second)
+        enter_passphrase(vm, "")
+        vm.on_screen = None
+        vm.wait_text("Passphrase: none.")
+        vm.choose("Derive addresses")
+        screen = vm.wait_text(ROW_MENU, 60)
+        if group4(a["m/44'/195'/0'/0/0"]) in screen:
+            raise AssertionError("addresses of the previous phrase still shown")
 
-    vm.type("0\n")
+    vm.choose_row("Power off", wait=False)
     vm.wait_poweroff()
 
 
@@ -316,7 +560,7 @@ def uefi_args(workdir):
 def test_bios():
     vm = VM("bios", ["-cdrom", ISO])
     try:
-        full_session(vm)
+        full_session(vm, thorough=True)
     finally:
         vm.close()
 
@@ -430,11 +674,14 @@ def ventoy_session(name, payload, uefi):
         expect_clean_environment(screen)
         vm.screenshot("3-boot")
         a = REF["addresses"]
-        vm.press_until("\n", "Type the seed phrase")
-        vm.type(REF["mnemonic"] + "\n" + REF["passphrase"] + "\n\n")
-        expect(vm.wait_text("1=TRON", 30), *[group4(a["m/44'/195'/0'/0/%d" % i]) for i in range(3)])
+        vm.press_until("ret", "How many words")
+        enter_phrase(vm, REF["mnemonic"].split())
+        enter_passphrase(vm, REF["passphrase"])
+        vm.wait_text("Passphrase: yes.")
+        vm.choose("Derive addresses")
+        expect(vm.wait_text(ROW_MENU, 60), *[group4(a["m/44'/195'/0'/0/%d" % i]) for i in range(3)])
         vm.screenshot("4-tron")
-        vm.type("0\n")
+        vm.choose_row("Power off", wait=False)
         vm.wait_poweroff()
     finally:
         if vm:
