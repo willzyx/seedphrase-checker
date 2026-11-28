@@ -1,0 +1,115 @@
+# Applied on top of `make ARCH=x86_64 tinyconfig` (everything off by default).
+# scripts/build.sh fails the build if any line here did not take effect.
+
+# ---- must stay off: no network, no storage, no loadable code ----
+# CONFIG_NET is not set
+# CONFIG_BLOCK is not set
+# CONFIG_MODULES is not set
+# CONFIG_SWAP is not set
+# CONFIG_SUSPEND is not set
+# CONFIG_HIBERNATION is not set
+# CONFIG_KEXEC is not set
+# CONFIG_KEXEC_FILE is not set
+# CONFIG_COREDUMP is not set
+# CONFIG_DEVMEM is not set
+# CONFIG_DEVPORT is not set
+# CONFIG_MAGIC_SYSRQ is not set
+# CONFIG_EFIVAR_FS is not set
+# CONFIG_SERIAL_8250 is not set
+# CONFIG_SOUND is not set
+# CONFIG_PROC_FS is not set
+# CONFIG_DEVTMPFS is not set
+# CONFIG_TMPFS is not set
+# CONFIG_BPF_SYSCALL is not set
+# CONFIG_IO_URING is not set
+# CONFIG_SYSVIPC is not set
+# CONFIG_USB_GADGET is not set
+# CONFIG_THUNDERBOLT is not set
+# CONFIG_FIREWIRE is not set
+# CONFIG_DEBUG_FS is not set
+# CONFIG_INPUT_MOUSE is not set
+# CONFIG_UNIX98_PTYS is not set
+# CONFIG_LEGACY_PTYS is not set
+
+# ---- nothing may be loaded from a boot-loader initrd or from EFI variables ----
+# CONFIG_ACPI_TABLE_UPGRADE is not set
+# CONFIG_EFI_CUSTOM_SSDT_OVERLAYS is not set
+# CONFIG_RD_GZIP is not set
+# CONFIG_RD_BZIP2 is not set
+# CONFIG_RD_LZMA is not set
+# CONFIG_RD_XZ is not set
+# CONFIG_RD_LZO is not set
+# CONFIG_RD_LZ4 is not set
+# CONFIG_RD_ZSTD is not set
+
+# ---- CPU / platform ----
+CONFIG_64BIT=y
+CONFIG_CPU_SUP_INTEL=y
+CONFIG_CPU_SUP_AMD=y
+CONFIG_SMP=y
+CONFIG_HYPERVISOR_GUEST=y
+CONFIG_X86_X2APIC=y
+CONFIG_MTRR=y
+CONFIG_X86_PAT=y
+CONFIG_DMI=y
+CONFIG_ACPI=y
+CONFIG_PCI=y
+CONFIG_PCI_MSI=y
+CONFIG_EFI=y
+CONFIG_EFI_STUB=y
+CONFIG_EFI_HANDOVER_PROTOCOL=y
+CONFIG_RELOCATABLE=y
+
+# ---- boot: fixed command line, built-in initramfs only ----
+CONFIG_BLK_DEV_INITRD=y
+CONFIG_INITRAMFS_FORCE=y
+CONFIG_INITRAMFS_COMPRESSION_NONE=y
+CONFIG_CMDLINE_BOOL=y
+CONFIG_CMDLINE="quiet efi=noruntime dis_ucode_ldr"
+CONFIG_CMDLINE_OVERRIDE=y
+CONFIG_BINFMT_ELF=y
+CONFIG_PRINTK=y
+CONFIG_BUG=y
+CONFIG_SYSFS=y
+
+# ---- what the Go runtime needs ----
+CONFIG_FUTEX=y
+CONFIG_EPOLL=y
+CONFIG_EVENTFD=y
+CONFIG_TIMERFD=y
+CONFIG_SIGNALFD=y
+CONFIG_POSIX_TIMERS=y
+CONFIG_ADVISE_SYSCALLS=y
+CONFIG_MEMBARRIER=y
+
+# ---- screen: VGA text (BIOS) or firmware framebuffer (UEFI/VESA) ----
+CONFIG_TTY=y
+CONFIG_VT=y
+CONFIG_VT_CONSOLE=y
+CONFIG_CONSOLE_TRANSLATIONS=y
+CONFIG_VGA_CONSOLE=y
+CONFIG_FB=y
+CONFIG_FB_EFI=y
+CONFIG_FB_VESA=y
+CONFIG_FRAMEBUFFER_CONSOLE=y
+CONFIG_FONTS=y
+CONFIG_FONT_8x16=y
+CONFIG_FONT_TER16x32=y
+
+# ---- keyboard: PS/2 (laptop built-in) and USB HID ----
+CONFIG_INPUT=y
+CONFIG_INPUT_KEYBOARD=y
+CONFIG_KEYBOARD_ATKBD=y
+CONFIG_SERIO=y
+CONFIG_SERIO_I8042=y
+CONFIG_USB_SUPPORT=y
+CONFIG_USB=y
+CONFIG_USB_PCI=y
+CONFIG_USB_XHCI_HCD=y
+CONFIG_USB_EHCI_HCD=y
+CONFIG_USB_OHCI_HCD=y
+CONFIG_USB_UHCI_HCD=y
+CONFIG_HID_SUPPORT=y
+CONFIG_HID=y
+CONFIG_HID_GENERIC=y
+CONFIG_USB_HID=y
