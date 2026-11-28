@@ -9,6 +9,9 @@ TOP=$PWD
 export SOURCE_DATE_EPOCH
 export KBUILD_BUILD_TIMESTAMP="$(date -u -d "@$SOURCE_DATE_EPOCH")"
 export KBUILD_BUILD_USER=seedcheck KBUILD_BUILD_HOST=offline
+# Without this the kernel embeds a counter ("#2 SMP ...") that grows with every
+# relink in build/kobj, so the hashes would depend on how often one has built.
+export KBUILD_BUILD_VERSION=1
 export LC_ALL=C TZ=UTC
 
 SRC=$TOP/build/linux-$KERNEL_VERSION
@@ -63,6 +66,15 @@ while IFS= read -r line; do
     esac
 done < build/config.fragment
 [ "$fail" = 0 ] || exit 1
+# The fragment only covers what it names. The complete resulting config is
+# pinned as well, so that an option a new kernel version turns on by default
+# cannot slip in unnoticed: it has to show up as a reviewed change in git.
+if ! diff -u kernel/config.expected "$OBJ/.config" > build/config.diff; then
+    cat build/config.diff >&2
+    echo "kernel config differs from kernel/config.expected (diff above)." >&2
+    echo "Review it; if every change is intended: cp build/kobj/.config kernel/config.expected" >&2
+    exit 1
+fi
 echo "config OK: $(grep -c '=y$' "$OBJ/.config") options enabled; NET, BLOCK, MODULES are off"
 
 echo "== kernel: compile =="

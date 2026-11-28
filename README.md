@@ -20,8 +20,10 @@ the machine). There is no shell, no busybox, no libc, no kernel modules.
 
 What is left: a console (VGA text or the firmware framebuffer) and a keyboard (PS/2 and USB HID).
 The full list is in [kernel/config.fragment](kernel/config.fragment); the build fails if any line
-of it did not take effect. On every start the tool checks its environment and shows the result
-on the first screen.
+of it did not take effect. The complete resulting kernel config is pinned in
+[kernel/config.expected](kernel/config.expected) and the build fails if it differs, so an option
+that a newer kernel turns on by default cannot slip in unnoticed. On every start the tool checks
+its environment and shows the result on the first screen.
 
 ## How to use it
 
@@ -88,8 +90,9 @@ make qemu-test    # boot the finished ISO in QEMU and check the text on the scre
 
 The results are in `out/`: `seedcheck.iso`, `seedcheck.efi`, `kernel.config`, `SHA256SUMS`.
 
-The build is bit-for-bit reproducible: running `make build` again on the same tree gives the
-hashes already in `out/SHA256SUMS` (checked with two from-scratch builds). The kernel inside the
+The build is bit-for-bit reproducible: `make build` gives the same hashes in `out/SHA256SUMS`
+whether it starts from scratch or runs on top of an earlier build (checked by comparing a
+from-scratch build of a clean copy with a rebuild over an existing `build/`). The kernel inside the
 ISO (`/boot/seedcheck`) is identical to `seedcheck.efi`.
 
 ## How it was verified
@@ -141,7 +144,7 @@ not optional.
 
 ```
 seedcheck/            the tool (Go, standard library only) and its tests; testdata/ holds reference vectors
-kernel/               config fragment, initramfs contents, Kconfig patch (one line)
+kernel/               config fragment, expected full config, initramfs contents, Kconfig patch (one line)
 boot/grub.cfg         boot loader config inside the ISO
 scripts/              fetch-kernel.sh, build.sh, qemu-test.py, gen-crosscheck.py, fetch-ventoy.sh
 versions.env          every pinned version and hash

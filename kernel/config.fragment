@@ -1,5 +1,6 @@
 # Applied on top of `make ARCH=x86_64 tinyconfig` (everything off by default).
-# scripts/build.sh fails the build if any line here did not take effect.
+# scripts/build.sh fails the build if any line here did not take effect, or if
+# the complete resulting config differs from kernel/config.expected.
 
 # ---- must stay off: no network, no storage, no loadable code ----
 # CONFIG_NET is not set
@@ -26,6 +27,7 @@
 # CONFIG_USB_GADGET is not set
 # CONFIG_THUNDERBOLT is not set
 # CONFIG_FIREWIRE is not set
+# CONFIG_INTEL_MEI is not set
 # CONFIG_DEBUG_FS is not set
 # CONFIG_INPUT_MOUSE is not set
 # CONFIG_UNIX98_PTYS is not set
